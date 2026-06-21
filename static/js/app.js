@@ -14,6 +14,7 @@ let state = {
 // DOM Elements
 const elements = {
     refreshBtn: document.getElementById('refresh-btn'),
+    exportCsvBtn: document.getElementById('export-csv-btn'),
     lastFetchedTime: document.getElementById('last-fetched-time'),
     feedContainer: document.getElementById('feed-container'),
     loadingContainer: document.getElementById('loading-container'),
@@ -60,6 +61,7 @@ document.addEventListener('DOMContentLoaded', () => {
 function setupEventListeners() {
     // Refresh feed
     elements.refreshBtn.addEventListener('click', () => fetchReleases(true));
+    elements.exportCsvBtn.addEventListener('click', exportReleasesToCSV);
     elements.errorRetryBtn.addEventListener('click', () => fetchReleases(true));
     
     // Search filter
@@ -217,7 +219,13 @@ function renderFeed() {
                 </a>
                 
                 <div class="action-btn-group">
-                    <button class="btn btn-secondary btn-sm compose-tweet-btn" data-id="${release.id}">
+                    <button class="btn btn-secondary btn-sm copy-card-btn" data-id="${release.id}" title="Copy Note to Clipboard">
+                        <svg class="icon" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" style="width: 14px; height: 14px;">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M8 5H6a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2v-1M8 5a2 2 0 002 2h2a2 2 0 002-2M8 5a2 2 0 012-2h2a2 2 0 012 2m0 0h2a2 2 0 012 2v3m2 4H10m0 0l3-3m-3 3l3 3"/>
+                        </svg>
+                        <span>Copy</span>
+                    </button>
+                    <button class="btn btn-secondary btn-sm compose-tweet-btn" data-id="${release.id}" title="Compose Tweet">
                         <svg viewBox="0 0 24 24" class="icon" fill="currentColor" style="width: 14px; height: 14px;">
                             <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/>
                         </svg>
@@ -228,6 +236,15 @@ function renderFeed() {
         `;
         
         elements.feedContainer.appendChild(card);
+    });
+    
+    // Re-attach listeners to copy buttons
+    document.querySelectorAll('.copy-card-btn').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            const releaseId = btn.getAttribute('data-id');
+            const release = state.releases.find(r => r.id === releaseId);
+            if (release) copyReleaseToClipboard(release, btn);
+        });
     });
     
     // Re-attach listeners to tweet drafting buttons
@@ -499,4 +516,90 @@ function escapeHtml(unsafe) {
          .replace(/>/g, "&gt;")
          .replace(/"/g, "&quot;")
          .replace(/'/g, "&#039;");
+}
+
+// Copy Release details to clipboard
+async function copyReleaseToClipboard(release, btn) {
+    const formattedText = `BigQuery Release Note - ${release.date} (${release.type.toUpperCase()})\n\n${release.text}\n\nLink: ${release.link}`;
+    try {
+        await navigator.clipboard.writeText(formattedText);
+        
+        // Show success feedback on button
+        const btnText = btn.querySelector('span');
+        const originalText = btnText.textContent;
+        btnText.textContent = 'Copied!';
+        btn.classList.remove('btn-secondary');
+        btn.classList.add('btn-primary');
+        
+        showToast('Success', 'Release note details copied to clipboard!');
+        
+        setTimeout(() => {
+            btnText.textContent = originalText;
+            btn.classList.remove('btn-primary');
+            btn.classList.add('btn-secondary');
+        }, 2000);
+    } catch (err) {
+        console.error('Failed to copy text: ', err);
+        showToast('Error', 'Failed to copy to clipboard.');
+    }
+}
+
+// Export currently loaded/filtered releases to CSV
+function exportReleasesToCSV() {
+    if (state.filteredReleases.length === 0) {
+        showToast('Error', 'No releases available to export.');
+        return;
+    }
+    
+    // Header columns
+    const headers = ['ID', 'Date', 'Category', 'URL', 'Content (Text)'];
+    
+    // Map releases into rows
+    const rows = state.filteredReleases.map(release => [
+        release.id,
+        release.date,
+        release.type,
+        release.link,
+        release.text
+    ]);
+    
+    // Helper to escape values for CSV
+    const escapeCsvValue = (val) => {
+        if (val === null || val === undefined) return '';
+        let formatted = val.toString().replace(/"/g, '""'); // Escape double quotes
+        if (formatted.includes(',') || formatted.includes('\n') || formatted.includes('"')) {
+            formatted = `"${formatted}"`;
+        }
+        return formatted;
+    };
+    
+    // Combine headers and rows
+    const csvContent = [
+        headers.map(escapeCsvValue).join(','),
+        ...rows.map(row => row.map(escapeCsvValue).join(','))
+    ].join('\r\n');
+    
+    // Create blob and trigger download
+    try {
+        const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        
+        // Use active filter/search in file name
+        const filterName = state.activeFilter.toLowerCase();
+        const searchName = state.searchQuery ? `_${state.searchQuery.replace(/[^a-z0-9]/g, '_')}` : '';
+        const fileName = `bigquery_releases_${filterName}${searchName}.csv`;
+        
+        link.setAttribute('href', url);
+        link.setAttribute('download', fileName);
+        link.style.visibility = 'hidden';
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        
+        showToast('Success', `Exported ${state.filteredReleases.length} releases to CSV!`);
+    } catch (error) {
+        console.error('CSV export failed: ', error);
+        showToast('Error', 'Failed to export CSV file.');
+    }
 }
